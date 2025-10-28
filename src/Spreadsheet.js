@@ -3,6 +3,7 @@ import Spreadsheet from 'react-spreadsheet';
 
 const ExcelSpreadsheet = () => {
   // Initial empty data with 25 rows and 15 columns for better Excel compatibility
+  // Enhanced with comment support for better user collaboration
   const createInitialData = () => {
     return Array(25).fill().map(() => 
       Array(15).fill().map(() => ({ value: '', comment: '' }))
