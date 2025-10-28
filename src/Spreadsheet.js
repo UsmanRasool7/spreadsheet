@@ -5,7 +5,7 @@ const ExcelSpreadsheet = () => {
   // Initial empty data with 25 rows and 15 columns for better Excel compatibility
   const createInitialData = () => {
     return Array(25).fill().map(() => 
-      Array(15).fill().map(() => ({ value: '' }))
+      Array(15).fill().map(() => ({ value: '', comment: '' }))
     );
   };
 
@@ -22,6 +22,12 @@ const ExcelSpreadsheet = () => {
   const [lastClickTarget, setLastClickTarget] = useState(null); // Track what was clicked
   const [multiSelectedRows, setMultiSelectedRows] = useState(new Set()); // Track multiple selected rows
   const [multiSelectedColumns, setMultiSelectedColumns] = useState(new Set()); // Track multiple selected columns
+  
+  // Comment functionality
+  const [showCommentModal, setShowCommentModal] = useState(false);
+  const [commentCell, setCommentCell] = useState(null); // {row: number, col: number}
+  const [commentText, setCommentText] = useState('');
+  const [hoveredCell, setHoveredCell] = useState(null);
   
   // Use refs to store current values without causing re-renders
   const spreadsheetRef = useRef(null);
@@ -518,6 +524,64 @@ const ExcelSpreadsheet = () => {
     };
   }, [selectedCells, lastClickTarget, multiSelectedRows, multiSelectedColumns]); // Include all selection states to update copy functionality
 
+  // Simple comment indicators effect - add visual styling to cells with comments
+  useEffect(() => {
+    const addCommentStyles = () => {
+      // Add custom CSS for cells with comments
+      const style = document.createElement('style');
+      style.id = 'comment-styles';
+      
+      let cssRules = '';
+      data.forEach((row, rowIndex) => {
+        row.forEach((cell, colIndex) => {
+          if (cell.comment && cell.comment.trim()) {
+            // Create CSS rule for each cell with a comment
+            cssRules += `
+              table tr:nth-child(${rowIndex + 2}) td:nth-child(${colIndex + 2})::after {
+                content: '';
+                position: absolute;
+                top: 2px;
+                right: 2px;
+                width: 0;
+                height: 0;
+                border-style: solid;
+                border-width: 0 8px 8px 0;
+                border-color: transparent #ff6b35 transparent transparent;
+                pointer-events: none;
+              }
+              table tr:nth-child(${rowIndex + 2}) td:nth-child(${colIndex + 2}) {
+                position: relative;
+              }
+            `;
+          }
+        });
+      });
+      
+      style.innerHTML = cssRules;
+      
+      // Remove existing comment styles
+      const existingStyle = document.getElementById('comment-styles');
+      if (existingStyle) {
+        existingStyle.remove();
+      }
+      
+      // Add new styles
+      document.head.appendChild(style);
+    };
+
+    // Apply comment styles after a short delay to ensure DOM is updated
+    const timeoutId = setTimeout(addCommentStyles, 100);
+    
+    return () => {
+      clearTimeout(timeoutId);
+      // Cleanup styles on unmount
+      const existingStyle = document.getElementById('comment-styles');
+      if (existingStyle) {
+        existingStyle.remove();
+      }
+    };
+  }, [data]);
+
   // Enhanced search functionality - filter and show only matching rows
   const handleSearch = useCallback(() => {
     if (!searchTerm.trim()) {
@@ -640,6 +704,73 @@ const ExcelSpreadsheet = () => {
     }
   }, []);
 
+  // Comment management functions
+  const openCommentModal = useCallback((row, col) => {
+    const currentData = dataRef.current;
+    const existingComment = currentData[row]?.[col]?.comment || '';
+    setCommentCell({ row, col });
+    setCommentText(existingComment);
+    setShowCommentModal(true);
+  }, []);
+
+  const saveComment = useCallback(() => {
+    if (!commentCell) return;
+    
+    const { row, col } = commentCell;
+    const currentData = dataRef.current;
+    const newData = JSON.parse(JSON.stringify(currentData));
+    
+    if (newData[row] && newData[row][col]) {
+      newData[row][col].comment = commentText.trim();
+    }
+    
+    // Update state and history
+    setData(newData);
+    const currentHistory = historyRef.current;
+    const currentIndex = historyIndexRef.current;
+    const newHistory = currentHistory.slice(0, currentIndex + 1);
+    newHistory.push(JSON.parse(JSON.stringify(newData)));
+    setHistory(newHistory);
+    setHistoryIndex(newHistory.length - 1);
+    
+    // Close modal
+    setShowCommentModal(false);
+    setCommentCell(null);
+    setCommentText('');
+  }, [commentCell, commentText]);
+
+  const deleteComment = useCallback(() => {
+    if (!commentCell) return;
+    
+    const { row, col } = commentCell;
+    const currentData = dataRef.current;
+    const newData = JSON.parse(JSON.stringify(currentData));
+    
+    if (newData[row] && newData[row][col]) {
+      newData[row][col].comment = '';
+    }
+    
+    // Update state and history
+    setData(newData);
+    const currentHistory = historyRef.current;
+    const currentIndex = historyIndexRef.current;
+    const newHistory = currentHistory.slice(0, currentIndex + 1);
+    newHistory.push(JSON.parse(JSON.stringify(newData)));
+    setHistory(newHistory);
+    setHistoryIndex(newHistory.length - 1);
+    
+    // Close modal
+    setShowCommentModal(false);
+    setCommentCell(null);
+    setCommentText('');
+  }, [commentCell]);
+
+  const cancelComment = useCallback(() => {
+    setShowCommentModal(false);
+    setCommentCell(null);
+    setCommentText('');
+  }, []);
+
   // Export data as CSV
   const exportToCSV = useCallback(() => {
     const currentData = dataRef.current;
@@ -663,7 +794,7 @@ const ExcelSpreadsheet = () => {
 
   return (
     <div className="p-4 max-w-full overflow-auto bg-white min-h-screen">
-      {/* Add styles for multi-selection highlighting */}
+      {/* Add styles for multi-selection highlighting and comments */}
       <style jsx>{`
         .multi-selected-row {
           background-color: #e3f2fd !important;
@@ -680,6 +811,39 @@ const ExcelSpreadsheet = () => {
         .multi-selected-column th,
         .multi-selected-column td {
           background-color: #e3f2fd !important;
+        }
+
+        .comment-tooltip {
+          position: absolute;
+          background-color: #fffbf0;
+          border: 1px solid #d69e2e;
+          border-radius: 4px;
+          padding: 8px;
+          font-size: 12px;
+          max-width: 200px;
+          z-index: 1000;
+          box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+          word-wrap: break-word;
+        }
+        .comment-modal-overlay {
+          position: fixed;
+          top: 0;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          background-color: rgba(0, 0, 0, 0.5);
+          display: flex;
+          justify-content: center;
+          align-items: center;
+          z-index: 2000;
+        }
+        .comment-modal {
+          background: white;
+          border-radius: 8px;
+          padding: 24px;
+          min-width: 400px;
+          max-width: 500px;
+          box-shadow: 0 10px 25px rgba(0,0,0,0.25);
         }
       `}</style>
       
@@ -736,7 +900,7 @@ const ExcelSpreadsheet = () => {
             )}
           </div>
 
-          {/* Copy/Export Buttons */}
+          {/* Copy/Export/Comment Buttons */}
           <div className="flex gap-2">
             <button
               id="copy-all-btn"
@@ -751,6 +915,20 @@ const ExcelSpreadsheet = () => {
               className="px-4 py-2 bg-indigo-500 text-white rounded-lg hover:bg-indigo-600 transition-colors duration-200 flex items-center gap-2"
             >
               💾 Export CSV
+            </button>
+            <button
+              onClick={() => {
+                if (selectedCells && selectedCells.length > 0) {
+                  const firstCell = selectedCells[0];
+                  openCommentModal(firstCell.row, firstCell.col);
+                } else {
+                  alert('Please select a cell first to add a comment.');
+                }
+              }}
+              className="px-4 py-2 bg-yellow-500 text-white rounded-lg hover:bg-yellow-600 transition-colors duration-200 flex items-center gap-2"
+              title="Add comment to selected cell"
+            >
+              💬 Add Comment
             </button>
           </div>
 
@@ -834,6 +1012,7 @@ const ExcelSpreadsheet = () => {
               <li>Search function finds all matching values</li>
               <li>Export data as CSV file for Excel import</li>
               <li>Add rows/columns dynamically as needed</li>
+              <li>💬 Add comments to cells - hover to view, orange triangle indicates comment</li>
             </ul>
           </div>
         </div>
@@ -1002,6 +1181,9 @@ const ExcelSpreadsheet = () => {
           <span>
             🕒 History: {historyIndex + 1}/{history.length}
           </span>
+          <span>
+            💬 Comments: {data.flat().filter(cell => cell.comment && cell.comment.trim()).length}
+          </span>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-green-600 font-medium">✅ Excel Compatible</span>
@@ -1019,6 +1201,61 @@ const ExcelSpreadsheet = () => {
           )}
         </div>
       </div>
+
+      {/* Comment Modal */}
+      {showCommentModal && (
+        <div className="comment-modal-overlay" onClick={cancelComment}>
+          <div className="comment-modal" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-bold mb-4 text-gray-800">
+              Cell Comment ({commentCell && `${columnLabels[commentCell.col]}${commentCell.row + 1}`})
+            </h3>
+            <textarea
+              value={commentText}
+              onChange={(e) => setCommentText(e.target.value)}
+              placeholder="Enter your comment here..."
+              className="w-full h-32 p-3 border border-gray-300 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:border-transparent"
+              autoFocus
+            />
+            <div className="flex justify-between items-center mt-6">
+              <button
+                onClick={deleteComment}
+                className="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors duration-200"
+                disabled={!commentCell || !data[commentCell.row]?.[commentCell.col]?.comment}
+              >
+                🗑️ Delete Comment
+              </button>
+              <div className="flex gap-2">
+                <button
+                  onClick={cancelComment}
+                  className="px-4 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition-colors duration-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={saveComment}
+                  className="px-4 py-2 bg-yellow-500 text-white rounded-lg hover:bg-yellow-600 transition-colors duration-200"
+                >
+                  💾 Save Comment
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Comment Tooltip */}
+      {hoveredCell && hoveredCell.comment && (
+        <div 
+          className="comment-tooltip"
+          style={{
+            left: hoveredCell.x,
+            top: hoveredCell.y - 10,
+            pointerEvents: 'none'
+          }}
+        >
+          {hoveredCell.comment}
+        </div>
+      )}
     </div>
   );
 };
